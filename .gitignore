@@ -67,3 +67,6 @@ pnpm-debug.log*
 ############################################
 .docker/
 docker-compose.override.yml
+
+.env
+application-secret.properties
