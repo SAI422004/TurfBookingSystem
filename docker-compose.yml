@@ -1,0 +1,260 @@
+services:
+  # ==================== INFRASTRUCTURE ====================
+
+  eureka-server:
+    build:
+      context: ./eureka-server
+      dockerfile: Dockerfile
+    container_name: turf-eureka
+    ports:
+      - "8761:8761"
+    environment:
+      EUREKA_HOSTNAME: eureka-server
+    networks:
+      - turf-network
+    restart: on-failure
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:8761/actuator/health" ]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+
+  mysql:
+    image: mysql:8.0
+    container_name: turf-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root@123
+      MYSQL_USER: turfadmin
+      MYSQL_PASSWORD: turfpass@123
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    networks:
+      - turf-network
+    healthcheck:
+      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: turf-redis
+    ports:
+      - "6379:6379"
+    command: redis-server --requirepass redis@123
+    volumes:
+      - redis-data:/data
+    networks:
+      - turf-network
+    healthcheck:
+      test: [ "CMD", "redis-cli", "-a", "redis@123", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: turf-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: turfadmin
+      RABBITMQ_DEFAULT_PASS: rabbitmq@123
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    networks:
+      - turf-network
+    healthcheck:
+      test: [ "CMD", "rabbitmq-diagnostics", "-q", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ==================== MICROSERVICES ====================
+
+  auth-service:
+    build:
+      context: ./auth-service
+      dockerfile: Dockerfile
+    container_name: turf-auth-service
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/turf_auth_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: turfadmin
+      SPRING_DATASOURCE_PASSWORD: turfpass@123
+      JWT_SECRET: ZTQ3NGY3MzItMjhhNy00ODBhLThkMDEtZGY5ZGY3OTZmZTlkLXR1cmYtYm9va2luZy1wbGF0Zm9ybS1zZWNyZXQ=
+      JWT_EXPIRATION: 86400000
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+    depends_on:
+      mysql:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - turf-network
+    restart: on-failure
+
+  booking-service:
+    build:
+      context: ./booking-service
+      dockerfile: Dockerfile
+    container_name: turf-booking-service
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/turf_booking_db?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      SPRING_DATASOURCE_USERNAME: turfadmin
+      SPRING_DATASOURCE_PASSWORD: turfpass@123
+      SPRING_REDIS_HOST: redis
+      SPRING_REDIS_PORT: 6379
+      SPRING_REDIS_PASSWORD: redis@123
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: turfadmin
+      SPRING_RABBITMQ_PASSWORD: rabbitmq@123
+      PAYMENT_SERVICE_URL: http://payment-service:5001
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - turf-network
+    restart: on-failure
+
+  payment-service:
+    build:
+      context: ./payment-service
+      dockerfile: Dockerfile
+    container_name: turf-payment-service
+    ports:
+      - "5001:5001"
+    environment:
+      ConnectionStrings__DefaultConnection: "Server=mysql;Port=3306;Database=turf_payment_db;User=turfadmin;Password=turfpass@123;Allow User Variables=true;Connection Timeout=30;"
+      ASPNETCORE_URLS: "http://+:5001"
+      ASPNETCORE_ENVIRONMENT: "Production"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - turf-network
+    restart: on-failure
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "--spider", "http://localhost:5001/api/wallet/health" ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  notification-service:
+    build:
+      context: ./notification-service
+      dockerfile: Dockerfile
+    container_name: turf-notification-service
+    ports:
+      - "3000:3000"
+    environment:
+      RABBITMQ_URL: amqp://turfadmin:rabbitmq@123@rabbitmq:5672
+      SMTP_HOST: smtp.gmail.com
+      SMTP_PORT: 587
+      SMTP_USER: your-email@gmail.com
+      SMTP_PASS: your-app-password
+      SMTP_FROM: noreply@turfbooking.com
+      PORT: 3000
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - turf-network
+    restart: on-failure
+
+  search-service:
+    build:
+      context: ./search-service
+      dockerfile: Dockerfile
+    container_name: turf-search-service
+    ports:
+      - "8083:8083"
+    environment:
+      SPRING_REDIS_HOST: redis
+      SPRING_REDIS_PORT: 6379
+      SPRING_REDIS_PASSWORD: redis@123
+      BOOKING_SERVICE_URL: http://booking-service:8082
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: turfadmin
+      SPRING_RABBITMQ_PASSWORD: rabbitmq@123
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+    depends_on:
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - turf-network
+    restart: on-failure
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+    container_name: turf-api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      PAYMENT_SERVICE_URL: http://payment-service:5001
+      NOTIFICATION_SERVICE_URL: http://notification-service:3000
+      JWT_SECRET: ZTQ3NGY3MzItMjhhNy00ODBhLThkMDEtZGY5ZGY3OTZmZTlkLXR1cmYtYm9va2luZy1wbGF0Zm9ybS1zZWNyZXQ=
+      SPRING_REDIS_HOST: redis
+      SPRING_REDIS_PORT: 6379
+      SPRING_REDIS_PASSWORD: redis@123
+      EUREKA_SERVER_URL: http://eureka-server:8761/eureka/
+    depends_on:
+      auth-service:
+        condition: service_started
+      booking-service:
+        condition: service_started
+      payment-service:
+        condition: service_started
+      search-service:
+        condition: service_started
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - turf-network
+    restart: on-failure
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: turf-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      api-gateway:
+        condition: service_started
+    networks:
+      - turf-network
+    restart: on-failure
+
+volumes:
+  mysql-data:
+  redis-data:
+  rabbitmq-data:
+
+
+networks:
+  turf-network:
+    driver: bridge

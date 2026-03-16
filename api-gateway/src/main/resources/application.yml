@@ -1,0 +1,81 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+  cloud:
+    gateway:
+      routes:
+        # Open endpoints — NO JWT filter
+        - id: auth-open-login
+          uri: lb://auth-service
+          predicates:
+            - Path=/api/auth/login
+
+        - id: auth-open-register
+          uri: lb://auth-service
+          predicates:
+            - Path=/api/auth/register
+
+        # Secured auth + admin routes
+        - id: auth-service
+          uri: lb://auth-service
+          predicates:
+            - Path=/api/auth/**, /api/admin/**
+          filters:
+            - name: JwtAuthenticationFilter
+
+        # Booking + Turf routes (secured)
+        - id: booking-service
+          uri: lb://booking-service
+          predicates:
+            - Path=/api/turfs/**, /api/bookings/**, /api/slots/**
+          filters:
+            - name: JwtAuthenticationFilter
+
+        # Payment/Wallet routes (secured)
+        - id: payment-service
+          uri: ${PAYMENT_SERVICE_URL:http://localhost:5001}
+          predicates:
+            - Path=/api/wallet/**, /api/payment/**
+          filters:
+            - name: JwtAuthenticationFilter
+
+        # Search routes — open
+        - id: search-service
+          uri: lb://search-service
+          predicates:
+            - Path=/api/search/**
+
+        # Notification routes (secured)
+        - id: notification-service
+          uri: ${NOTIFICATION_SERVICE_URL:http://localhost:3000}
+          predicates:
+            - Path=/api/notifications/**
+          filters:
+            - name: JwtAuthenticationFilter
+
+  data:
+    redis:
+      host: ${SPRING_REDIS_HOST:localhost}
+      port: ${SPRING_REDIS_PORT:6379}
+      password: ${SPRING_REDIS_PASSWORD:redis@123}
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
+    fetch-registry: true
+    register-with-eureka: true
+  instance:
+    prefer-ip-address: true
+
+jwt:
+  secret: ${JWT_SECRET:ZTQ3NGY3MzItMjhhNy00ODBhLThkMDEtZGY5ZGY3OTZmZTlkLXR1cmYtYm9va2luZy1wbGF0Zm9ybS1zZWNyZXQ=}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
